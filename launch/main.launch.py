@@ -3,13 +3,15 @@ import os
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, TimerAction
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
+from launch_ros.actions import Node
 
 
 def generate_launch_description():
     pkg_mgm_waffle = get_package_share_directory('mgm_waffle')
+    pkg_nav2_bringup = get_package_share_directory('nav2_bringup')
 
     use_sim_time = LaunchConfiguration('use_sim_time', default='true')
     use_gz_client = LaunchConfiguration('use_gz_client', default='false')
@@ -33,6 +35,7 @@ def generate_launch_description():
         'y_pose', default_value='-0.5', description='Initial robot Y pose'
     )
 
+    # 1. Szimuláció (és RViz2, ha use_rviz=true)
     simulation_cmd = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
             os.path.join(pkg_mgm_waffle, 'launch', 'simulation.launch.py')
@@ -46,11 +49,63 @@ def generate_launch_description():
         }.items()
     )
 
+    # 2. SLAM
     slam_cmd = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
             os.path.join(pkg_mgm_waffle, 'launch', 'slam.launch.py')
         ),
         launch_arguments={'use_sim_time': use_sim_time}.items()
+    )
+
+    # 3. Nav2 navigációs stack
+    nav2_params_path = os.path.join(pkg_mgm_waffle, 'params', 'nav2_params.yaml')
+    nav2_cmd = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(
+            os.path.join(pkg_nav2_bringup, 'launch', 'navigation_launch.py')
+        ),
+        launch_arguments={
+            'use_sim_time': use_sim_time,
+            'params_file': nav2_params_path
+        }.items()
+    )
+
+    # 4. Saját detektáló és vezérlő node-ok
+    pillar_det_node = Node(
+        package='mgm_waffle',
+        executable='pillar_det_node',
+        name='pillar_det_node',
+        parameters=[{'use_sim_time': use_sim_time}],
+        output='screen'
+    )
+
+    gate_finder_node = Node(
+        package='mgm_waffle',
+        executable='gate_finder',
+        name='gate_finder',
+        parameters=[{'use_sim_time': use_sim_time}],
+        output='screen'
+    )
+
+    mission_controller_node = Node(
+        package='mgm_waffle',
+        executable='Mission_controller',
+        name='Mission_controller',
+        parameters=[{'use_sim_time': use_sim_time}],
+        output='screen'
+    )
+
+    # 5. Felderítés (mrtsp_exploration_ros2) késleltetve, hogy a SLAM és a Nav2 biztosan elinduljon
+    exploration_cmd = TimerAction(
+        period=5.0,
+        actions=[
+            Node(
+                package='mrtsp_exploration_ros2',
+                executable='mrtsp_explorer',
+                name='mrtsp_explorer',
+                parameters=[{'use_sim_time': use_sim_time}],
+                output='screen'
+            )
+        ]
     )
 
     ld = LaunchDescription()
@@ -62,5 +117,10 @@ def generate_launch_description():
 
     ld.add_action(simulation_cmd)
     ld.add_action(slam_cmd)
+    ld.add_action(nav2_cmd)
+    ld.add_action(pillar_det_node)
+    ld.add_action(gate_finder_node)
+    ld.add_action(mission_controller_node)
+    ld.add_action(exploration_cmd)
 
     return ld
