@@ -4,6 +4,7 @@ import itertools
 import math
 
 import rclpy
+from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.action import ActionClient
 
@@ -57,27 +58,13 @@ class MissionController(Node):
         self.gate_traversal_offset = 0.35
 
         # Feliratkozás a felderítés befejezésére (/exploration_complete)
-        self.exploration_sub = self.create_subscription(
-            Bool,
-            '/exploration_complete',
-            self.exploration_callback,
-            10
-        )
+        self.exploration_sub = self.create_subscription(Bool,'/exploration_complete',self.exploration_callback, 10)
 
         # Feliratkozás a kapuk adataira (/gates)
-        self.gates_sub = self.create_subscription(
-            Gate,
-            '/gates',
-            self.gates_callback,
-            10
-        )
+        self.gates_sub = self.create_subscription(Gate,'/gates',self.gates_callback, 10)
 
         # Nav2 akciókliens a többpontos útvonalkövetéshez (NavigateThroughPoses)
-        self.nav_through_poses_client = ActionClient(
-            self,
-            NavigateThroughPoses,
-            'navigate_through_poses'
-        )
+        self.nav_through_poses_client = ActionClient(self,NavigateThroughPoses,'navigate_through_poses')
 
         # Állapotgép kiértékelése 2 Hz-cel (0.5 mp)
         self.timer = self.create_timer(0.5, self.state_machine_loop)
@@ -134,11 +121,10 @@ class MissionController(Node):
 
     def plan_path(self) -> list:
         """
-        Kapuk sorba rendezése:
-        1. 'g' (green) kezdő kapu
-        2. 'x' (szürke) kapuk a legrövidebb úton, az áthaladási irányt figyelembe véve
-        3. 'r' (red) befejező kapu
-        ('o' hibás kapuk kiszűrve)
+        Kapuk feldolgozása és útvonaltervezés:
+        - Pontosan 1 'g' (start) és 1 'r' (cél) kaput engedélyez; eltérés esetén hibát jelez.
+        - A 'g' és 'r' kapuk helye fix (nincsenek sorba rendezve), csak a köztes 'x' kapuk
+          sorrendjét és a kapuk áthaladási irányát optimalizálja a legrövidebb útra.
         """
         start_gates = []
         grey_gates = []
@@ -152,75 +138,58 @@ class MissionController(Node):
             elif code == 'r':
                 end_gates.append(pose)
             elif code == 'o':
-                self.get_logger().warn(
-                    f'Hibas kapu ("o") figyelmen kivul hagyva: x={pose.position.x:.2f}, y={pose.position.y:.2f}'
-                )
+                self.get_logger().warn(f'Hibas kapu ("o") figyelmen kivul hagyva: x={pose.position.x:.2f}, y={pose.position.y:.2f}')
             else:
                 self.get_logger().warn(f'Ismeretlen kapu kod ("{code}") figyelmen kivul hagyva.')
 
-        if not start_gates:
-            self.get_logger().error('Hianyzik a kezdo ("g") kapu!')
-        if not end_gates:
-            self.get_logger().error('Hianyzik a befejezo ("r") kapu!')
+        # Szigorú ellenőrzés: pontosan 1 start ('g') és 1 end ('r') kapu lehet
+        if len(start_gates) != 1:
+            self.get_logger().error(f'HIBA: Pontosan 1 start ("g") kapunak kell lennie, de {len(start_gates)} darab erkezett!')
+            return []
 
-        start_pose = start_gates[0] if start_gates else None
-        end_pose = end_gates[0] if end_gates else None
+        if len(end_gates) != 1:
+            self.get_logger().error(f'HIBA: Pontosan 1 befejezo ("r") kapunak kell lennie, de {len(end_gates)} darab erkezett!')
+            return []
 
-        # Minden kapuhoz két lehetséges áthaladási irány (False = alap irány, True = +180 fok)
-        start_options = [False, True] if start_pose else [None]
-        end_options = [False, True] if end_pose else [None]
-        grey_indices = list(range(len(grey_gates)))
+        start_pose = start_gates[0]
+        end_pose = end_gates[0]
 
         best_total_dist = float('inf')
-        best_sequence = []  # [(Pose, reverse_dir, label), ...]
+        best_sequence = []
 
-        # Összes sorrend (permutáció) és iránykombináció kiértékelése a legrövidebb úthoz
-        for s_dir in start_options:
-            for e_dir in end_options:
-                for perm in itertools.permutations(grey_indices):
-                    for g_dirs in itertools.product([False, True], repeat=len(perm)):
-                        seq = []
-                        if start_pose is not None:
-                            seq.append((start_pose, s_dir, 'g (START)'))
-                        for idx, d in zip(perm, g_dirs):
-                            seq.append((grey_gates[idx], d, f'x_{idx + 1}'))
-                        if end_pose is not None:
-                            seq.append((end_pose, e_dir, 'r (CEL)'))
+        # Csak a köztes 'x' kapukat permutáljuk, a start és az end fix helyen marad
+        for perm in itertools.permutations(grey_gates):
+            # A teljes fix sorrend: [start] + [permutált szürkék] + [end]
+            ordered_gates = (
+                [(start_pose, 'g (START)')]
+                + [(g, f'x_{i + 1}') for i, g in enumerate(perm)]
+                + [(end_pose, 'r (CEL)')])
 
-                        if not seq:
-                            continue
+            # Minden kapuhoz kipróbáljuk mindkét áthaladási irányt (False = +, True = -)
+            for directions in itertools.product([False, True], repeat=len(ordered_gates)):
+                directed_triples = [
+                    self._build_directed_gate_poses(pose, rev_dir)
+                    for (pose, _), rev_dir in zip(ordered_gates, directions)]
 
-                        # Teljes útvonalhossz számítása (kilépési pont -> következő belépési pont)
-                        total_dist = 0.0
-                        directed_triples = [
-                            self._build_directed_gate_poses(p, d) for p, d, _ in seq
-                        ]
+                # Teljes távolság az egymást követő kapuk kilépési és belépési pontja között
+                total_dist = sum(
+                    euclidean_dist(directed_triples[i][2], directed_triples[i + 1][0])
+                    for i in range(len(directed_triples) - 1))
 
-                        for i in range(len(directed_triples) - 1):
-                            exit_curr = directed_triples[i][2]
-                            entry_next = directed_triples[i + 1][0]
-                            total_dist += euclidean_dist(exit_curr, entry_next)
-
-                        if total_dist < best_total_dist:
-                            best_total_dist = total_dist
-                            best_sequence = list(zip(seq, directed_triples))
+                if total_dist < best_total_dist:
+                    best_total_dist = total_dist
+                    best_sequence = list(zip(ordered_gates, directions, directed_triples))
 
         # Végső PoseStamped lista összeállítása a Nav2 NavigateThroughPoses számára
         waypoints = []
         now = self.get_clock().now().to_msg()
+        self.get_logger().info(f'Optimalis utvonal megtalalva (becsult tavolsag: {best_total_dist:.2f} m):')
 
-        self.get_logger().info(
-            f'Optimalis utvonal megtalalva (becsult tavolsag: {best_total_dist:.2f} m):'
-        )
-
-        for (raw_pose, rev_dir, label), (entry_p, center_p, exit_p) in best_sequence:
+        for (raw_pose, label), rev_dir, (entry_p, center_p, exit_p) in best_sequence:
             dir_str = 'forditott (-)' if rev_dir else 'eredeti (+)'
-            self.get_logger().info(
-                f'  -> Kapu [{label}] | irany: {dir_str} | '
-                f'kozeppont: ({raw_pose.position.x:.2f}, {raw_pose.position.y:.2f})'
-            )
+            self.get_logger().info(f'  -> Kapu [{label}] | irany: {dir_str} | '
+                f'kozeppont: ({raw_pose.position.x:.2f}, {raw_pose.position.y:.2f})')
 
-            # Belépési, középső és kilépési pontok hozzáadása a garantált irányhelyes áthaladáshoz
             for sub_pose in (entry_p, center_p, exit_p):
                 ps = PoseStamped()
                 ps.header.frame_id = 'map'
@@ -237,10 +206,8 @@ class MissionController(Node):
 
         goal_msg = NavigateThroughPoses.Goal()
         goal_msg.poses = waypoints
+        self.get_logger().info(f'Utvonal kuldese a NAV2-nek ({len(waypoints)} utpont)...')
 
-        self.get_logger().info(
-            f'Utvonal kuldese a NAV2-nek ({len(waypoints)} utpont)...'
-        )
         send_goal_future = self.nav_through_poses_client.send_goal_async(goal_msg)
         send_goal_future.add_done_callback(self.goal_response_callback)
         self.goal_sent = True
@@ -270,13 +237,13 @@ class MissionController(Node):
         # 2. ÁLLAPOT: PÁLYATERVEZÉS
         elif self.state == MissionState.PATH_PLANNING:
             if not self.latest_gates:
-                self.get_logger().warn('Nem talalhato kapu a /gates topic-on, kuldetes lezarasa.')
+                self.get_logger().error('HIBA: Nem erkezett egyetlen kapu sem a /gates topic-on!')
                 self.state = MissionState.FINISHED
                 return
 
             self.planned_waypoints = self.plan_path()
             if not self.planned_waypoints:
-                self.get_logger().error('Nem sikerult ervenyes utvonalat tervezni, kuldetes lezarasa.')
+                self.get_logger().error('Palyatervezes sikertelen, kuldetes leallitasa.')
                 self.state = MissionState.FINISHED
                 return
 
@@ -290,7 +257,7 @@ class MissionController(Node):
 
         # 4. ÁLLAPOT: PROGRAM VÉGE
         elif self.state == MissionState.FINISHED:
-            self.get_logger().info('Allapot: PROGRAM VEGE. Kuldetes sikeresen lezarva.')
+            self.get_logger().info('Allapot: PROGRAM VEGE. Kuldetes lezarva.')
             self.timer.cancel()
 
 
@@ -299,11 +266,12 @@ def main(args=None):
     node = MissionController()
     try:
         rclpy.spin(node)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
         node.destroy_node()
-        rclpy.shutdown()
+        if rclpy.ok():
+            rclpy.shutdown()
 
 
 if __name__ == '__main__':
