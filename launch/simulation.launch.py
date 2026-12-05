@@ -77,7 +77,7 @@ def generate_launch_description():
     )
 
     # Robot spawn
-    model_path = os.path.join(pkg_mgm_waffle, 'models', 'waffle_kamera_nelkul.sdf')
+    model_path = os.path.join(pkg_mgm_waffle, 'models', 'waffle_w_camera.sdf')
     spawn_turtlebot_cmd = Node(
         package='ros_gz_sim',
         executable='create',
