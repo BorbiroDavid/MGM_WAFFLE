@@ -26,6 +26,7 @@ class PillarDetector(Node):
             'red': self.create_publisher(PoseArray, '/pillars/red', qos),
             'green': self.create_publisher(PoseArray, '/pillars/green', qos),
             'gray': self.create_publisher(PoseArray, '/pillars/gray', qos),
+            'unknown': self.create_publisher(PoseArray, '/pillars/unknown', qos),
         }
         self.marker_pub = self.create_publisher(MarkerArray, '/pillar_markers', 10)
 

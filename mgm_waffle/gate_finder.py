@@ -82,16 +82,18 @@ class GateFinder(Node):
                                  lambda msg: self.update_pillars('green', msg), qos)
         self.create_subscription(PoseArray, '/pillars/gray',
                                  lambda msg: self.update_pillars('gray', msg), qos)
+        self.create_subscription(PoseArray, '/pillars/unknown',
+                                 lambda msg: self.update_pillars('unknown', msg), qos)
 
     def update_pillars(self, color, msg):
         if msg.header.frame_id != 'map':
             return
         self.pillars[color] = msg
 
-        if len(self.pillars) != 3:
+        if len(self.pillars) != 4:
             return
 
-        # A harom uzenet kulon callbackben jon: kis idobeli elteres elfogadott.
+        # A negy uzenet kulon callbackben jon: kis idobeli elteres elfogadott.
         stamps = [m.header.stamp.sec * 1_000_000_000 + m.header.stamp.nanosec
                   for m in self.pillars.values()]
         if max(stamps) - min(stamps) > 350_000_000:
@@ -99,7 +101,7 @@ class GateFinder(Node):
 
         red = self.pillars['red'].poses
         green = self.pillars['green'].poses
-        gray = self.pillars['gray'].poses
+        gray = list(self.pillars['gray'].poses) + list(self.pillars['unknown'].poses)
 
         result = PoseArray()
         result.header = msg.header
