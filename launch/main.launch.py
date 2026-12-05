@@ -95,6 +95,12 @@ def generate_launch_description():
     )
 
     # 5. Felderítés (mrtsp_exploration_ros2) késleltetve, hogy a SLAM és a Nav2 biztosan elinduljon
+    explorer_params = os.path.join(
+    get_package_share_directory('mrtsp_exploration_ros2'),
+    'config',
+    'params.yaml'
+    )
+    
     exploration_cmd = TimerAction(
         period=5.0,
         actions=[
@@ -102,11 +108,13 @@ def generate_launch_description():
                 package='mrtsp_exploration_ros2',
                 executable='mrtsp_explorer',
                 name='mrtsp_explorer',
-                parameters=[{'use_sim_time': use_sim_time}],
+                parameters=[explorer_params, {'use_sim_time': True}],
                 output='screen'
             )
         ]
     )
+
+
 
     ld = LaunchDescription()
     ld.add_action(declare_use_sim_time_cmd)
