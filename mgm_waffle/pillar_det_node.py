@@ -22,7 +22,7 @@ class PillarDetector(Node):
             reliability=ReliabilityPolicy.RELIABLE,
             durability=DurabilityPolicy.TRANSIENT_LOCAL
         )
-        self.publishers = {
+        self.pillar_pubs = {
             'red': self.create_publisher(PoseArray, '/pillars/red', qos),
             'green': self.create_publisher(PoseArray, '/pillars/green', qos),
             'gray': self.create_publisher(PoseArray, '/pillars/gray', qos),
@@ -51,16 +51,39 @@ class PillarDetector(Node):
         self.cluster_gap = 0.13
         self.merge_distance = 0.20
 
+        self.dbg_scans = 0
+        self.dbg_imgs = 0
+        self.dbg_scan_tf_ok = 0
+        self.dbg_scan_tf_fail = 0
+        self.dbg_cam_tf_ok = 0
+        self.dbg_cam_tf_fail = 0
+        self.dbg_last_det = 0
+
         self.create_timer(0.1, self.timer_callback)
+        self.create_timer(2.0, self.debug_callback)
 
     def scan_callback(self, msg):
         self.scan = msg
+        self.dbg_scans += 1
 
     def image_callback(self, msg):
         self.image = msg
+        self.dbg_imgs += 1
 
     def info_callback(self, msg):
         self.camera_info = msg
+
+    def debug_callback(self):
+        confirmed = [self.colors[i] for i in range(len(self.poses)) if self.hits[i] >= 2]
+        r = confirmed.count('red')
+        g = confirmed.count('green')
+        gr = confirmed.count('gray')
+        u = confirmed.count('unknown')
+        self.get_logger().info(
+            f'rx(scan={self.dbg_scans}, img={self.dbg_imgs}, info={self.camera_info is not None}) | '
+            f'tf(scan={self.dbg_scan_tf_ok}/{self.dbg_scan_tf_fail}, cam={self.dbg_cam_tf_ok}/{self.dbg_cam_tf_fail}) | '
+            f'last_det={self.dbg_last_det} | tracked={len(self.poses)}(ok={len(confirmed)}) [R={r} G={g} Gr={gr} U={u}]'
+        )
 
     def cluster_points(self, scan):
         clusters = []
@@ -220,7 +243,7 @@ class PillarDetector(Node):
                 self.colors[closest] = max(self.votes[closest], key=self.votes[closest].get)
 
     def publish_pillars(self, stamp):
-        messages = {color: PoseArray() for color in self.publishers}
+        messages = {color: PoseArray() for color in self.pillar_pubs}
         for msg in messages.values():
             msg.header.frame_id = 'map'
             msg.header.stamp = stamp
@@ -230,7 +253,7 @@ class PillarDetector(Node):
             if self.hits[i] >= 2 and color in messages:
                 messages[color].poses.append(pose)
 
-        for color, publisher in self.publishers.items():
+        for color, publisher in self.pillar_pubs.items():
             publisher.publish(messages[color])
 
     def publish_markers(self, stamp):
@@ -266,7 +289,9 @@ class PillarDetector(Node):
         scan = self.scan
         scan_tf = self.lookup_recent_tf('map', scan.header.frame_id, scan.header.stamp)
         if scan_tf is None:
+            self.dbg_scan_tf_fail += 1
             return
+        self.dbg_scan_tf_ok += 1
         self.scan = None
 
         image = self.image
@@ -287,8 +312,13 @@ class PillarDetector(Node):
                     camera_tf = self.lookup_recent_tf(image_frame, 'map', image.header.stamp)
                     if camera_tf is not None:
                         self.last_image_stamp = stamp
+                        self.dbg_cam_tf_ok += 1
+                    else:
+                        self.dbg_cam_tf_fail += 1
 
-        for x, y in self.detect_pillars(scan):
+        detected = self.detect_pillars(scan)
+        self.dbg_last_det = len(detected)
+        for x, y in detected:
             point = PointStamped()
             point.header = scan.header
             point.point.x = x
