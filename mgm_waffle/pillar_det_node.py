@@ -116,6 +116,20 @@ class PillarDetector(Node):
                 centers.append((x, y))
         return centers
 
+    def lookup_recent_tf(self, target, source, stamp):
+        # Pontos ido, majd 0.2 masodpercnel frissebb meresnel legutolso TF.
+        t = Time.from_msg(stamp)
+        try:
+            return self.tf_buffer.lookup_transform(target, source, t)
+        except TransformException:
+            age = (self.get_clock().now() - t).nanoseconds / 1e9
+            if -0.05 <= age <= 0.2:
+                try:
+                    return self.tf_buffer.lookup_transform(target, source, Time())
+                except TransformException:
+                    pass
+        return None
+
     def color_at_point(self, point_map, image, camera_tf):
         info = self.camera_info
         if info is None or image.encoding.lower() not in ('rgb8', 'bgr8'):
@@ -138,24 +152,42 @@ class PillarDetector(Node):
         if not (2 <= u < image.width - 2 and 2 <= v < image.height - 2):
             return 'unknown'
 
-        counts = {'red': 0, 'green': 0, 'gray': 0}
+        # Az oszlopsugar kamera-kepre vetitett szelessege (pixel).
+        width_px = max(2, min(40, math.ceil(info.k[0] * self.radius / camera_point.z)))
+        x0, x1 = max(0, u - width_px), min(image.width - 1, u + width_px)
+        y0, y1 = max(0, v - 2), min(image.height - 1, v + 2)
+
+        red = green = 0
         bgr = image.encoding.lower() == 'bgr8'
-        for row in range(v - 2, v + 3):
-            for col in range(u - 2, u + 3):
+        for row in range(y0, y1 + 1):
+            for col in range(x0, x1 + 1):
                 i = row * image.step + col * 3
                 r, g, b = image.data[i:i + 3]
                 if bgr:
                     r, b = b, r
-
                 if r >= 50 and r > 1.8 * g and r > 1.8 * b:
-                    counts['red'] += 1
+                    red += 1
                 elif g >= 50 and g > 1.8 * r and g > 1.8 * b:
-                    counts['green'] += 1
-                elif 30 <= min(r, g, b) and max(r, g, b) - min(r, g, b) <= 35:
-                    counts['gray'] += 1
+                    green += 1
 
-        color = max(counts, key=counts.get)
-        return color if counts[color] >= 13 else 'unknown'
+        # A piros/zold oszlopok egyediek a palyan: a szines pixel elonyt kap.
+        min_color = max(4, math.ceil(0.08 * (x1 - x0 + 1) * (y1 - y0 + 1)))
+        if red >= min_color and red > green:
+            return 'red'
+        if green >= min_color and green > red:
+            return 'green'
+
+        # A szurke a kozeppont kozeleben, csak kozeli oszlopnal szamitson.
+        if camera_point.z > 2.2:
+            return 'unknown'
+        gray = 0
+        for row in range(max(0, v - 2), min(image.height - 1, v + 2) + 1):
+            for col in range(max(0, u - 2), min(image.width - 1, u + 2) + 1):
+                i = row * image.step + col * 3
+                r, g, b = image.data[i:i + 3]
+                if 30 <= min(r, g, b) and max(r, g, b) - min(r, g, b) <= 35:
+                    gray += 1
+        return 'gray' if gray >= 13 else 'unknown'
 
     def update_pillar(self, x, y, color):
         closest = None
@@ -232,10 +264,8 @@ class PillarDetector(Node):
             return
 
         scan = self.scan
-        try:
-            scan_tf = self.tf_buffer.lookup_transform(
-                'map', scan.header.frame_id, Time.from_msg(scan.header.stamp))
-        except TransformException:
+        scan_tf = self.lookup_recent_tf('map', scan.header.frame_id, scan.header.stamp)
+        if scan_tf is None:
             return
         self.scan = None
 
@@ -254,11 +284,9 @@ class PillarDetector(Node):
                 if not image_frame:
                     image_frame = info_frame if not image.header.frame_id else ''
                 if image_frame:
-                    try:
-                        camera_tf = self.tf_buffer.lookup_transform(image_frame, 'map', image_time)
+                    camera_tf = self.lookup_recent_tf(image_frame, 'map', image.header.stamp)
+                    if camera_tf is not None:
                         self.last_image_stamp = stamp
-                    except TransformException:
-                        pass
 
         for x, y in self.detect_pillars(scan):
             point = PointStamped()
@@ -266,6 +294,9 @@ class PillarDetector(Node):
             point.point.x = x
             point.point.y = y
             map_point = do_transform_point(point, scan_tf)
+            # Falak: +/-3.05 m; a fal melletti hamis oszlopok eldobasa.
+            if abs(map_point.point.x) > 2.85 or abs(map_point.point.y) > 2.85:
+                continue
             color = (self.color_at_point(map_point, image, camera_tf)
                      if camera_tf is not None else 'unknown')
             self.update_pillar(map_point.point.x, map_point.point.y, color)

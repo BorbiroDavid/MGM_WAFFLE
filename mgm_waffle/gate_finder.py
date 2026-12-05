@@ -21,34 +21,36 @@ def segments_cross(a, b, c, d):
             and side(c, d, a) * side(c, d, b) < 0)
 
 
-def pair_gray(pillars):
-    if len(pillars) % 2 or len(pillars) > 12:
-        return None
+def pair_gray(pillars, max_pairs=3):
+    # Ha van egy hamis, maganyos oszlop, azt kihagyhatjuk.
+    # Elsodlegesen a legtobb par, masodlagosan az 1 m-hez legkozelebbi parok.
+    if len(pillars) > 12:
+        return []
 
     def search(remaining, chosen):
-        if not remaining:
-            return chosen[:], sum(abs(distance(a, b) - 1.0) for a, b in chosen)
+        if not remaining or len(chosen) == max_pairs:
+            return chosen[:]
 
         a = remaining[0]
-        best = None
+        best = search(remaining[1:], chosen)  # a jelolt kihagyasa
+
         for i in range(1, len(remaining)):
             b = remaining[i]
             if not 0.7 <= distance(a, b) <= 1.3:
                 continue
             if any(segments_cross(a, b, c, d) for c, d in chosen):
                 continue
-
             chosen.append((a, b))
-            result = search(remaining[1:i] + remaining[i + 1:], chosen)
+            candidate = search(remaining[1:i] + remaining[i + 1:], chosen)
             chosen.pop()
 
-            if result is not None and (best is None or result[1] < best[1]):
-                best = result
-
+            error = lambda pairs: sum(abs(distance(x, y) - 1.0) for x, y in pairs)
+            if (len(candidate) > len(best)
+                    or (len(candidate) == len(best) and error(candidate) < error(best))):
+                best = candidate
         return best
 
-    result = search(pillars, [])
-    return result[0] if result is not None else None
+    return search(pillars, [])
 
 
 def make_gate(a, b):
@@ -68,7 +70,7 @@ class GateFinder(Node):
         super().__init__('gate_finder')
 
         qos = QoSProfile(
-            depth=1,
+            depth=10,
             reliability=ReliabilityPolicy.RELIABLE,
             durability=DurabilityPolicy.TRANSIENT_LOCAL
         )
@@ -89,10 +91,10 @@ class GateFinder(Node):
         if len(self.pillars) != 3:
             return
 
-        # Csak egyazon oszlopdetektálási ciklusból érkező listákkal dolgozunk.
-        stamps = {(m.header.stamp.sec, m.header.stamp.nanosec)
-                  for m in self.pillars.values()}
-        if len(stamps) != 1:
+        # A harom uzenet kulon callbackben jon: kis idobeli elteres elfogadott.
+        stamps = [m.header.stamp.sec * 1_000_000_000 + m.header.stamp.nanosec
+                  for m in self.pillars.values()]
+        if max(stamps) - min(stamps) > 350_000_000:
             return
 
         red = self.pillars['red'].poses
@@ -106,14 +108,17 @@ class GateFinder(Node):
                 and 0.7 <= distance(red[0], red[1]) <= 1.3
                 and 0.7 <= distance(green[0], green[1]) <= 1.3):
             pairs = pair_gray(gray)
-            if pairs is not None:
+            # A jelenlegi palyan 3 koztes kapu van, ne kuldjunk reszleges listat.
+            if len(pairs) == 3:
                 # A sorrend jelentése: START, köztes kapuk, CÉL.
                 result.poses.append(make_gate(red[0], red[1]))
                 for a, b in pairs:
                     result.poses.append(make_gate(a, b))
                 result.poses.append(make_gate(green[0], green[1]))
 
-        self.publisher.publish(result)
+        # A korabban megtalalt ervenyes kapulistat nem irjuk felul uressel.
+        if result.poses:
+            self.publisher.publish(result)
 
 
 def main(args=None):
