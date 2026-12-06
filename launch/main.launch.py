@@ -94,21 +94,17 @@ def generate_launch_description():
         output='screen'
     )
 
-    # 5. Felderítés (mrtsp_exploration_ros2) késleltetve, hogy a SLAM és a Nav2 biztosan elinduljon
-    explorer_params = os.path.join(
-    get_package_share_directory('mrtsp_exploration_ros2'),
-    'config',
-    'params.yaml'
-    )
-    
+    # 5. Felderítés (frontier_exploration_ros2 v1.6.1) késleltetve, hogy a SLAM és a Nav2 biztosan elinduljon
+    explorer_params = os.path.join(pkg_mgm_waffle, 'params', 'frontier_explorer.yaml')
+
     exploration_cmd = TimerAction(
         period=5.0,
         actions=[
             Node(
-                package='mrtsp_exploration_ros2',
-                executable='mrtsp_explorer',
-                name='mrtsp_explorer',
-                parameters=[explorer_params, {'use_sim_time': True}],
+                package='frontier_exploration_ros2',
+                executable='frontier_explorer',
+                name='frontier_explorer',
+                parameters=[explorer_params, {'use_sim_time': use_sim_time}],
                 output='screen'
             )
         ]

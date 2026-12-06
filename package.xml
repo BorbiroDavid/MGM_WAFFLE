@@ -8,6 +8,7 @@
   <license>Apache-2.0</license>
 
   <depend>rclpy</depend>
+  <depend>rcl_interfaces</depend>
   <depend>geometry_msgs</depend>
   <depend>nav_msgs</depend>
   <depend>sensor_msgs</depend>
@@ -25,7 +26,7 @@
   <exec_depend>ros_gz_bridge</exec_depend>
   <exec_depend>turtlebot3_gazebo</exec_depend>
   <exec_depend>rviz2</exec_depend>
-  <exec_depend>mrtsp_exploration_ros2</exec_depend>
+  <exec_depend>frontier_exploration_ros2</exec_depend>
 
   <test_depend>ament_copyright</test_depend>
   <test_depend>ament_flake8</test_depend>

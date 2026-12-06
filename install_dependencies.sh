@@ -39,17 +39,18 @@ echo "Csomagok telepítése: ${PACKAGES[*]}"
 sudo apt install -y "${PACKAGES[@]}"
 
 # 2. Külső forráskódú csomagok letöltése
-# mrtsp_exploration_ros2: Frontier-alapú autonóm felderítés Nav2 támogatással
+# frontier_exploration_ros2 (v1.6.1): C++ Frontier-alapú autonóm felderítés Nav2 támogatással
 echo ""
 echo "[2/4] Külső csomagok ellenőrzése és klónozása..."
 
-MRTSP_DIR="${WS_SRC_DIR}/mrtsp_exploration_ros2"
-if [ ! -d "${MRTSP_DIR}" ]; then
-    echo "-> mrtsp_exploration_ros2 klónozása ide: ${MRTSP_DIR}..."
-    git clone https://github.com/mertgulerx/mrtsp_exploration_ros2.git "${MRTSP_DIR}"
+EXPLORER_DIR="${WS_SRC_DIR}/frontier_exploration_ros2"
+if [ ! -d "${EXPLORER_DIR}" ]; then
+    echo "-> frontier_exploration_ros2 (v1.6.1) klónozása ide: ${EXPLORER_DIR}..."
+    git clone --branch v1.6.1 --depth 1 https://github.com/mertgulerx/frontier_exploration_ros2.git "${EXPLORER_DIR}"
 else
-    echo "-> mrtsp_exploration_ros2 már létezik (${MRTSP_DIR}), frissítés lekérése..."
-    git -C "${MRTSP_DIR}" pull || true
+    echo "-> frontier_exploration_ros2 már létezik (${EXPLORER_DIR}), v1.6.1 tag ellenőrzése..."
+    git -C "${EXPLORER_DIR}" fetch --tags || true
+    git -C "${EXPLORER_DIR}" checkout v1.6.1 || true
 fi
 
 # 3. Rosdep függőségek ellenőrzése és telepítése
