@@ -63,14 +63,13 @@ class MissionController(Node):
 
         # Navigációs állapotváltozók
         self.planned_waypoints = []
-        self.current_gate_index = 0
         self.goal_sent = False
         self.inspect_in_progress = False
         self.current_inspect_goal_handle = None
         self.current_target_pillar = None
 
         # Geometriai paraméterek
-        self.gate_traversal_offset = 0.5
+        self.gate_traversal_offset = 0.35
         self.pillar_inspect_distance = 0.90  # Biztonságos távolság a kamera számára (< 2.2 m)
 
         # TF2 a robot aktuális térképi pozíciójának lekéréséhez
@@ -339,32 +338,33 @@ class MissionController(Node):
                     best_total_dist = total_dist
                     best_sequence = list(zip(ordered_gates, directions, directed_triples))
 
-        gate_segments = []
+        waypoints = []
         now = self.get_clock().now().to_msg()
 
         self.get_logger().info(
             f'Optimalis utvonal megtalalva (becsult tavolsag: {best_total_dist:.2f} m):'
         )
 
-        for (raw_pose, label), rev_dir, (entry_p, center_p, exit_p) in best_sequence:
+        for idx, ((raw_pose, label), rev_dir, (entry_p, center_p, exit_p)) in enumerate(best_sequence):
             dir_str = 'forditott (-)' if rev_dir else 'eredeti (+)'
             self.get_logger().info(
                 f'  -> Kapu [{label}] | irany: {dir_str} | '
                 f'kozeppont: ({raw_pose.position.x:.2f}, {raw_pose.position.y:.2f})'
             )
 
-            segment = []
-            for sub_pose in (entry_p, center_p, exit_p):
+            is_last_gate = (idx == len(best_sequence) - 1)
+            gate_poses = (entry_p, center_p) if is_last_gate else (entry_p, center_p, exit_p)
+
+            for sub_pose in gate_poses:
                 ps = PoseStamped()
                 ps.header.frame_id = 'map'
                 ps.header.stamp = now
                 ps.pose = sub_pose
-                segment.append(ps)
-            gate_segments.append((label, segment))
+                waypoints.append(ps)
 
-        return gate_segments
+        return waypoints
 
-    def send_navigation_goal(self, label: str, waypoints: list):
+    def send_navigation_goal(self, waypoints: list):
         if not self.nav_through_poses_client.wait_for_server(timeout_sec=5.0):
             self.get_logger().error('A NavigateThroughPoses akcioszerver nem elerheto!')
             return
@@ -377,8 +377,7 @@ class MissionController(Node):
         goal_msg.poses = waypoints
 
         self.get_logger().info(
-            f'Kapu kuldese a NAV2-nek ({self.current_gate_index + 1}/{len(self.planned_waypoints)}): '
-            f'[{label}] ({len(waypoints)} utpont)...'
+            f'Utvonal kuldese a NAV2-nek ({len(waypoints)} utpont)...'
         )
         send_goal_future = self.nav_through_poses_client.send_goal_async(goal_msg)
         send_goal_future.add_done_callback(self.goal_response_callback)
@@ -387,24 +386,17 @@ class MissionController(Node):
     def goal_response_callback(self, future):
         goal_handle = future.result()
         if not goal_handle.accepted:
-            self.get_logger().error('A NAV2 elutasitotta a kapu-utvonaltervet!')
+            self.get_logger().error('A NAV2 elutasitotta az utvonaltervet!')
             self.state = MissionState.FINISHED
             return
 
-        self.get_logger().info('NAV2 elfogadta a kapu celpontjait, vegrehajtas folyamatban...')
+        self.get_logger().info('NAV2 elfogadta a celpontokat, vegrehajtas folyamatban...')
         get_result_future = goal_handle.get_result_async()
         get_result_future.add_done_callback(self.get_result_callback)
 
     def get_result_callback(self, future):
-        label, _ = self.planned_waypoints[self.current_gate_index]
-        self.current_gate_index += 1
-        self.get_logger().info(
-            f'Kapu teljesitve ({self.current_gate_index}/{len(self.planned_waypoints)}): [{label}]'
-        )
-        self.goal_sent = False
-        if self.current_gate_index >= len(self.planned_waypoints):
-            self.get_logger().info('Minden kapun sikeresen athaladt a robot!')
-            self.state = MissionState.FINISHED
+        self.get_logger().info('Minden kapun sikeresen athaladt a robot!')
+        self.state = MissionState.FINISHED
 
     def state_machine_loop(self):
         # 1. ÁLLAPOT: FELFEDEZÉS
@@ -442,7 +434,6 @@ class MissionController(Node):
         # 3. ÁLLAPOT: PÁLYATERVEZÉS
         elif self.state == MissionState.PATH_PLANNING:
             self.planned_waypoints = self.plan_path()
-            self.current_gate_index = 0
             if not self.planned_waypoints:
                 self.get_logger().error('Palyatervezes sikertelen, kuldetes leallitasa.')
                 self.state = MissionState.FINISHED
@@ -453,9 +444,8 @@ class MissionController(Node):
 
         # 4. ÁLLAPOT: PÁLYATELJESÍTÉS
         elif self.state == MissionState.PATH_EXECUTION:
-            if not self.goal_sent and self.current_gate_index < len(self.planned_waypoints):
-                label, segment = self.planned_waypoints[self.current_gate_index]
-                self.send_navigation_goal(label, segment)
+            if not self.goal_sent:
+                self.send_navigation_goal(self.planned_waypoints)
 
         # 5. ÁLLAPOT: PROGRAM VÉGE
         elif self.state == MissionState.FINISHED:

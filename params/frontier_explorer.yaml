@@ -36,7 +36,7 @@ frontier_explorer:
     dp_planning_horizon: 8
     frontier_map_optimization_enabled: true
     goal_preemption_enabled: true
-    goal_preemption_min_interval_s: 1.0
+    goal_preemption_min_interval_s: 2.5
     goal_skip_on_blocked_goal: true
     post_goal_settle_enabled: false
     post_goal_min_settle: 1.0
@@ -44,24 +44,24 @@ frontier_explorer:
     all_frontiers_suppressed_behavior: stay
 
     # MRTSP scoring (Waffle kinematikához hangolva)
-    weight_distance_wd: 1.0
-    weight_gain_ws: 1.0
+    weight_distance_wd: 2.5
+    weight_gain_ws: 0.5
     max_linear_speed_vmax: 0.26
     max_angular_speed_wmax: 1.0
-    sensor_effective_range_m: 1.5
+    sensor_effective_range_m: 0.5
 
     # Navigation safety (6x6 m arénához és 0.15 m robotsugárhoz)
     frontier_selection_min_distance: 0.45
     frontier_visit_tolerance: 0.35
     frontier_candidate_min_goal_distance_m: 0.45
     occ_threshold: 65
-    min_frontier_size_cells: 5
+    min_frontier_size_cells: 8
     sigma_s: 2.0
     sigma_r: 30.0
     dilation_kernel_radius_cells: 1
 
     # Preemption (LDS-01 3.5 m-es LiDAR hatótávhoz)
-    goal_preemption_complete_if_within_m: 0.45
+    goal_preemption_complete_if_within_m: 0.50
     goal_preemption_lidar_range_m: 3.5
     goal_preemption_lidar_fov_deg: 360.0
     goal_preemption_lidar_ray_step_deg: 2.0
