@@ -99,14 +99,14 @@ controller_server:
     goal_checker:
       stateful: true
       plugin: "nav2_controller::SimpleGoalChecker"
-      xy_goal_tolerance: 0.15
+      xy_goal_tolerance: 0.1
       yaw_goal_tolerance: 0.30
     FollowPath:
       plugin: "nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController"
       desired_linear_vel: 0.25
-      lookahead_dist: 0.45
-      min_lookahead_dist: 0.30
-      max_lookahead_dist: 0.55
+      lookahead_dist: 0.4
+      min_lookahead_dist: 0.35
+      max_lookahead_dist: 0.5
       lookahead_time: 1.5
       rotate_to_heading_angular_vel: 1.2
       transform_tolerance: 0.5
